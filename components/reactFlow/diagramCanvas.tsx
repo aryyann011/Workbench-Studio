@@ -207,7 +207,7 @@ const EditorContent = ({ readOnly = false, workspaceId: propWorkspaceId }: { rea
     }
   }
   const RedoTheaction = () => {
-    RedoTheAction()
+    RedoTheAction(userId)
 
     if (channel && isConnected) {
       const { nodes, edges } = useAppStore.getState();

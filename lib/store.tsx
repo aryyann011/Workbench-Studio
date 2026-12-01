@@ -5,6 +5,8 @@ import { Node, Edge, OnNodesChange, OnEdgesChange, applyEdgeChanges, applyNodeCh
 import { parseCode } from './parser';
 import { getLayoutedElements } from './layout';
 
+const MAX_HISTORY = 50;
+
 type Action = {
   type: "DELETE_NODE";
   userId: string | null | undefined;
@@ -58,7 +60,7 @@ interface AppState {
     userId : string
   ) => void;
   undoTheActiion : (userId: string | null | undefined) => void;
-  RedoTheAction : () => void;
+  RedoTheAction : (userId: string | null | undefined) => void;
   NodeMovementTracker : (
     userId: string | null,
     nodeId : string,
@@ -142,7 +144,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({
       past: newPast,
-      future: [...future, lastAction],
+      future: [...future, lastAction].slice(-MAX_HISTORY),
       nodes: nextNodes,
       edges: nextEdges
     });
@@ -160,7 +162,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       fromPosition: dragState.start,
       toPosition: dragState.end
     };
-    set({past : [...past, newPastElement],
+    set({past : [...past, newPastElement].slice(-MAX_HISTORY),
       future : []
     })
   },
@@ -172,11 +174,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  RedoTheAction: () => {
+  RedoTheAction: (userId) => {
     const { nodes, edges, past, future } = get();
     if (future.length === 0) return; 
 
     const nextAction = future[future.length - 1];
+    if (nextAction.userId !== userId) return;
     const newFuture = future.slice(0, -1);
 
     let nextNodes = [...nodes];
@@ -199,7 +202,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     set({
-      past: [...past, nextAction],
+      past: [...past, nextAction].slice(-MAX_HISTORY),
       future: newFuture,
       nodes: nextNodes,
       edges: nextEdges
@@ -217,13 +220,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     
     const connectedEdges = edges.filter(e => e.source === nodeId || e.target === nodeId);
 
+    const newAction: Action = {
+      type: "DELETE_NODE",
+      userId: userId,
+      deletedNode: nodeToDelete,
+      deletedEdges: connectedEdges
+    };
+
     set({
-      past: [...past, { 
-        type: "DELETE_NODE", 
-        userId: userId, 
-        deletedNode: nodeToDelete, 
-        deletedEdges: connectedEdges 
-      }],
+      past: [...past, newAction].slice(-MAX_HISTORY),
       future: [] 
     });
 
@@ -233,8 +238,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
   onConnect : (connection) => {
+    const { edges: currentEdges } = get();
+
+    if (!connection.source || !connection.target) return;
+    if (connection.source === connection.target) return;
+
+    const isDuplicate = currentEdges.some(
+      (edge) =>
+        edge.source === connection.source &&
+        edge.target === connection.target &&
+        edge.sourceHandle === connection.sourceHandle &&
+        edge.targetHandle === connection.targetHandle
+    );
+    if (isDuplicate) return;
+
     set({
-      edges : addEdge(connection, get().edges)
+      edges : addEdge(connection, currentEdges)
     })
   },
 
