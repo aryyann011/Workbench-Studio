@@ -59,7 +59,7 @@ model PromptCache {
   userId        String
   
   promptText    String   @db.Text
-  promptHash    String   @unique // Hash for quick comparison
+  promptHash    String   // Hash for quick comparison
   
   generatedCode String   @db.Text
   canvas_nodes  Json?
@@ -69,8 +69,7 @@ model PromptCache {
   lastUsed      DateTime @default(now())
   createdAt     DateTime @default(now())
   
-  @@index([userId])
-  @@index([promptHash])
+  @@unique([userId, promptHash])
 }
 
 model Feedback {

@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/db';
 import { auth } from '@clerk/nextjs/server';
+import { Prisma } from '@prisma/client';
 import crypto from 'crypto';
 
 /**
@@ -51,12 +52,12 @@ export async function getCachedPromptResult(
 
     const promptHash = hashPrompt(promptText);
 
-    // First try exact match
+    // First try exact match for THIS user (hash uniqueness is per-user).
     const exactMatch = await prisma.promptCache.findUnique({
-      where: { promptHash }
+      where: { userId_promptHash: { userId, promptHash } }
     });
 
-    if (exactMatch && exactMatch.userId === userId) {
+    if (exactMatch) {
       // Update usage stats
       await prisma.promptCache.update({
         where: { id: exactMatch.id },
@@ -122,8 +123,8 @@ export async function getCachedPromptResult(
 export async function saveCachePromptResult(
   promptText: string,
   generatedCode: string,
-  canvas_nodes?: unknown,
-  canvas_edges?: unknown
+  canvas_nodes?: Prisma.InputJsonValue,
+  canvas_edges?: Prisma.InputJsonValue
 ) {
   try {
     const { userId } = await auth();
@@ -137,14 +138,14 @@ export async function saveCachePromptResult(
         promptText,
         promptHash,
         generatedCode,
-        canvas_nodes: canvas_nodes ? JSON.stringify(canvas_nodes) : undefined,
-        canvas_edges: canvas_edges ? JSON.stringify(canvas_edges) : undefined
+        canvas_nodes,
+        canvas_edges
       }
     });
 
     return { success: true, cached };
   } catch (error) {
-    // If duplicate hash, just ignore (exact match already exists)
+    // If this user's prompt is already cached, just ignore the duplicate.
     if ((error as { code?: string }).code === 'P2002') {
       return { success: true, message: "Prompt already cached" };
     }
