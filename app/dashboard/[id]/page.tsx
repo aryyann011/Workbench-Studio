@@ -54,37 +54,59 @@ export default function ResizableDemo() {
   const [canEdit, setCanEdit] = useState<boolean>(true)
 
   useEffect(() => {
+    let cancelled = false;
+
     if (workspaceId === "new") {
-      if (!code) {
+      if (!useAppStore.getState().code) {
         setCode(""); 
       }
       return;
     }
 
+    // Clear the previous workspace's state first, so a slow fetch or a switch
+    // between workspace IDs never leaves another workspace's diagram on screen.
+    setCode("");
+    SetTheGraph([], []);
+    setCanEdit(false);
+    setWorkspaceName("Untitled");
+
     getAccessibleWorkspace(workspaceId).then((data) => {
-      if (data && data.success && data.workspace) {
-        const ws = data.workspace;
-        setCanEdit(data.canEdit || false);
+      if (cancelled) return;
 
-        if (ws.code && ws.canvas_nodes && ws.canvas_edges) {
-          setCode(ws.code);
-          setWorkspaceName(ws.name || "Untitled");
+      if (!data || !data.success || !data.workspace) {
+        setCanEdit(false);
+        return;
+      }
 
-          const parsedNodes = typeof ws.canvas_nodes === 'string' 
-            ? JSON.parse(ws.canvas_nodes) 
-            : ws.canvas_nodes;
+      const ws = data.workspace;
+      setCanEdit(Boolean(data.canEdit));
+      setWorkspaceName(ws.name || "Untitled");
+      setCode(ws.code || "");
+
+      let parsedNodes = [];
+      let parsedEdges = [];
+
+      try {
+        parsedNodes = typeof ws.canvas_nodes === 'string' 
+          ? JSON.parse(ws.canvas_nodes) 
+          : ws.canvas_nodes || [];
             
-          const parsedEdges = typeof ws.canvas_edges === 'string' 
-            ? JSON.parse(ws.canvas_edges) 
-            : ws.canvas_edges;
+        parsedEdges = typeof ws.canvas_edges === 'string' 
+          ? JSON.parse(ws.canvas_edges) 
+          : ws.canvas_edges || [];
+      } catch (parseError) {
+        console.warn("Could not parse saved canvas, falling back to code:", parseError);
+      }
 
-          setTimeout(() => {
-            SetTheGraph(parsedNodes, parsedEdges); 
-          }, 100);
-        }
+      if (parsedNodes.length > 0 || parsedEdges.length > 0) {
+        SetTheGraph(parsedNodes, parsedEdges); 
       }
     });
-  }, [workspaceId]); 
+
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, setCode, SetTheGraph]); 
 
 
   useEffect(() => {
@@ -179,6 +201,14 @@ export default function ResizableDemo() {
       });
 
       const data = await response.json()
+      if (!response.ok || data.error) {
+        setMessages(prev => [...prev, {
+          role: "ai",
+          content: data.error || "Failed to generate architecture. Please try again."
+        }]);
+        return;
+      }
+
       if(data.code){
         setCode(data.code);
         setTimeout(() => {
@@ -186,6 +216,11 @@ export default function ResizableDemo() {
           setTimeout(() => broadcastTimelineSync(workspaceId), 100);
         }, 0);
         setMessages(prev => [...prev, { role: "ai", content: "Architecture generated successfully." }]);
+      } else {
+        setMessages(prev => [...prev, {
+          role: "ai",
+          content: "The AI returned an empty design. Please try again."
+        }]);
       }
     } catch (error) {
       console.error("Failed to call api", error);

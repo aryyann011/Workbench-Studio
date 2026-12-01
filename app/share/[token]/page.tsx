@@ -28,6 +28,7 @@ export default function SharedWorkspacePage() {
   const [workspaceName, setWorkspaceName] = useState<string>("Shared Workspace")
   const [role, setRole] = useState<string>("READER")
   const [isSaving, setIsSaving] = useState<boolean>(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string>("")
 
 
@@ -86,7 +87,7 @@ export default function SharedWorkspacePage() {
     const saveTimer = setTimeout(async () => {
       try {
         setIsSaving(true)
-        await fetch("/api/share/save", {
+        const response = await fetch("/api/share/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -97,7 +98,16 @@ export default function SharedWorkspacePage() {
             edges
           })
         })
+
+        const result = await response.json().catch(() => null)
+
+        if (!response.ok || !result?.success) {
+          setSaveError(result?.error || "Failed to save changes")
+        } else {
+          setSaveError(null)
+        }
       } catch (err) {
+        setSaveError("Failed to save changes")
         console.error("Error saving shared workspace:", err)
       } finally {
         setIsSaving(false)
@@ -162,6 +172,15 @@ export default function SharedWorkspacePage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {saveError && (
+            <span
+              className="text-xs text-destructive flex items-center gap-1.5"
+              title={saveError}
+            >
+              <AlertCircle className="w-3 h-3" />
+              <span className="hidden sm:inline">Save failed</span>
+            </span>
+          )}
           {isSaving && (
             <span className="text-xs text-muted-foreground flex items-center gap-1.5">
               <Loader2 className="w-3 h-3 animate-spin" />
