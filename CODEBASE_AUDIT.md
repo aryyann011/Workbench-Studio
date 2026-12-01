@@ -33,14 +33,17 @@
 
 | # | Status | Finding | Location |
 |---|--------|---------|----------|
-| M1 | `[OPEN]` | `PromptCache.promptHash` is globally `@unique`; two users with the same prompt collide (second save dropped). Should be `@@unique([userId, promptHash])` + migration. | `prisma/schema.prisma:62` |
-| M2 | `[OPEN]` | Redo ignores user scoping (undo checks `userId`, redo doesn't). | `lib/store.tsx` |
-| M3 | `[OPEN]` | Undo stack (`past`) unbounded — memory grows during long sessions. | `lib/store.tsx` |
-| M4 | `[OPEN]` | `broadcastTimelineSync` can no-op due to channel-creation race (called via `setTimeout` right after generate). | `hooks/useWorkspaceSocket.ts:8` |
-| M5 | `[OPEN]` | `onConnect` allows self-loops and duplicate edges. | `lib/store.tsx:237` |
-| M6 | `[OPEN]` | Workspace load silently skips workspaces without nodes; switching workspace IDs can leave stale code in the store. | `app/dashboard/[id]/page.tsx:75` |
-| M7 | `[OPEN]` | Shared-page auto-save ignores response errors — collaborators lose work silently. | `app/share/[token]/page.tsx:90` |
-| M8 | `[OPEN]` | Failed generation responses (`{error}`) end the spinner with no message to the user. | `app/dashboard/[id]/page.tsx:188` |
+| M1 | `[FIXED]` | `PromptCache.promptHash` was globally `@unique`; two users with the same prompt collided (second save dropped). Now `@@unique([userId, promptHash])` + migration. **Migration must be applied manually** (see `MEDIUM_FIXES.md`). | `prisma/schema.prisma`, `prisma/migrations/20261202000000_promptcache_user_scoped_unique/` |
+| M2 | `[FIXED]` | Redo now takes `userId` and ignores actions created by other users, matching undo. | `lib/store.tsx`, `components/reactFlow/diagramCanvas.tsx` |
+| M3 | `[FIXED]` | Undo/redo history capped at 50 entries (`MAX_HISTORY`). | `lib/store.tsx` |
+| M4 | `[FIXED]` | `broadcastTimelineSync` queues the request and flushes current state on `SUBSCRIBED` instead of relying on `setTimeout` + channel lookup. | `hooks/useWorkspaceSocket.ts` |
+| M5 | `[FIXED]` | `onConnect` rejects self-loops and duplicate edges (same source/target/handles). | `lib/store.tsx` |
+| M6 | `[FIXED]` | Workspace switch clears stale code/nodes first, cancels out-of-order loads, always applies code/name, and falls back safely on bad canvas JSON. | `app/dashboard/[id]/page.tsx` |
+| M7 | `[FIXED]` | Shared-page auto-save checks `response.ok` + `success` and shows a "Save failed" badge instead of silently losing work. | `app/share/[token]/page.tsx` |
+| M8 | `[FIXED]` | Failed/empty generation responses are now shown in the chat instead of ending silently. | `app/dashboard/[id]/page.tsx` |
+
+> M1–M8 were implemented in the medium pass. Full plain-language explanations,
+> verification steps, and the M1 migration instructions are in `MEDIUM_FIXES.md`.
 
 ## 4. Low — Code quality / hygiene
 
@@ -110,7 +113,9 @@
 
 ### Verification status
 - `npm run lint` → **passes** (0 errors / 14 warnings).
-- `npm run build` → the last full run failed on a duplicate `ViewMode` type introduced during edits; that was fixed afterwards, but subsequent build runs were interrupted before completion. **Re-run `npm run build` before deploying.**
+- `npm run build` → **passes** (production build green).
+- After the medium pass: `npx prisma generate`, `npx tsc --noEmit`, and `npm run build` all pass.
+- M1 migration is created but **not applied** (DB connection timed out from dev machine); apply it before deploying M1. See `MEDIUM_FIXES.md`.
 
 ---
 
@@ -118,7 +123,7 @@
 
 1. **Rotate all keys** (C1) and restore `sslmode=require` (C3).
 2. Add `auth()` + rate limiting to `/api/enrich`, `/api/generate`, `/api/feedback` (C2, C4, C9).
-3. Fix share URL scheme (H1) and add `@@unique([userId, promptHash])` migration (M1).
+3. Fix share URL scheme (H1) and apply the per-user prompt-cache migration (M1 — migration file ready, needs deploy).
 4. Gate or authenticate Supabase Realtime events (C5).
 5. Reduce duplicated permission logic (H2) and fix auto-save behavior (H3).
 6. Run `npm audit fix`, then `npm run build` + deploy.
