@@ -5,16 +5,29 @@ import { supabase } from "@/lib/supabase"
 import { RealtimeChannel, RealtimePresenceState } from "@supabase/supabase-js"
 import { useAppStore } from "@/lib/store"
 
-export function broadcastTimelineSync(workspaceId: string) {
-    const channelName = `workspace-${workspaceId}`;
-    const channel = supabase.getChannels().find(c => c.topic === channelName);
-    if (!channel) return;
+const workspaceChannels = new Map<string, RealtimeChannel>();
+const pendingTimelineSync = new Set<string>();
+
+function sendTimelineState(channel: RealtimeChannel) {
     const { nodes, edges } = useAppStore.getState();
     channel.send({
         type: 'broadcast',
         event: 'sync-timeline',
         payload: { nodes, edges }
     });
+}
+
+export function broadcastTimelineSync(workspaceId: string) {
+    const channel = workspaceChannels.get(workspaceId);
+
+    if (!channel) {
+        // The channel may not be subscribed yet (e.g. right after AI generation).
+        // Remember the workspace and flush the latest state as soon as subscribe() fires.
+        pendingTimelineSync.add(workspaceId);
+        return;
+    }
+
+    sendTimelineState(channel);
 }
 
 export function useWorkspaceSocket(workspaceId: string, currentUserId?: string | null) {
@@ -27,12 +40,7 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
     // Broadcast full state to all connected clients (for AI generation, code changes, etc.)
     const broadcastSync = useCallback(() => {
         if (!channel || !isConnected) return;
-        const { nodes, edges } = useAppStore.getState();
-        channel.send({
-            type: 'broadcast',
-            event: 'sync-timeline',
-            payload: { nodes, edges }
-        });
+        sendTimelineState(channel);
     }, [channel, isConnected]);
 
     useEffect(() => {
@@ -123,6 +131,7 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
 
         myChannel.subscribe((status) => {
             if (status === 'SUBSCRIBED') {
+                workspaceChannels.set(workspaceId, myChannel)
                 setIsConnected(true)
                 setChannel(myChannel) 
                 console.log(`📡 [NETWORK] Successfully subscribed to workspace-${workspaceId}`)
@@ -130,8 +139,13 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
                 if (currentUserId) {
                     myChannel.track({ userId: currentUserId, onlineAt: new Date().toISOString() });
                 }
+
+                if (pendingTimelineSync.delete(workspaceId)) {
+                    sendTimelineState(myChannel);
+                }
             }
             if (status === 'CLOSED') {
+                workspaceChannels.delete(workspaceId)
                 setIsConnected(false)
                 setChannel(null)
             }
@@ -155,6 +169,10 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
 
         return () => {
             clearInterval(cleanupInterval);
+            if (workspaceChannels.get(workspaceId) === myChannel) {
+                workspaceChannels.delete(workspaceId);
+            }
+            pendingTimelineSync.delete(workspaceId);
             supabase.removeChannel(myChannel)
         }
     }, [workspaceId, currentUserId])
