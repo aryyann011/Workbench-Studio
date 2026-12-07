@@ -23,11 +23,14 @@
 
 | # | Status | Finding | Location |
 |---|--------|---------|----------|
-| H1 | `[OPEN]` | Share URL is malformed: `NEXT_PUBLIC_APP_URL` has no scheme → `workbench-studio.vercel.app/share/x` instead of a link. | `actions/share.ts:60`, `components/WorkspaceShare.tsx:118` |
-| H2 | `[OPEN]` | `getAccessibleWorkspace` duplicated in two files — permission model will drift. | `actions/workspace.ts:23`, `actions/share.ts:193` |
-| H3 | `[OPEN]` | Auto-save fires for READER users (silently denied) and also on initial page load, bumping `updatedAt` on every open. | `app/dashboard/[id]/page.tsx` |
-| H4 | `[OPEN]` | "Shared With Me" shows expired invites (no `expiresAt` filter). | `app/dashboard/page.tsx:19` |
-| H5 | `[OPEN]` | No try/catch around Prisma in dashboard server component. | `app/dashboard/page.tsx:14` |
+| H1 | `[FIXED]` | Share URL is malformed: `NEXT_PUBLIC_APP_URL` has no scheme → `workbench-studio.vercel.app/share/x` instead of a link. Added `lib/appUrl.ts` normalizer used by `createShareLink` and the share dialog. | `lib/appUrl.ts`, `actions/share.ts`, `components/WorkspaceShare.tsx` |
+| H2 | `[FIXED]` | `getAccessibleWorkspace` was duplicated in two files — permission model would drift. Single implementation now in `lib/workspaceAccess.ts`; `actions/workspace.ts` re-exports a wrapper, duplicate in `actions/share.ts` deleted. | `lib/workspaceAccess.ts`, `actions/workspace.ts`, `actions/share.ts` |
+| H3 | `[FIXED]` | Auto-save fired for READER users and on initial page load. Now gated on `canEdit` and on a loaded-state signature, so opening a workspace no longer bumps `updatedAt`. | `app/dashboard/[id]/page.tsx` |
+| H4 | `[FIXED]` | "Shared With Me" showed expired invites. Query now filters `expiresAt` (null or future only). | `app/dashboard/page.tsx` |
+| H5 | `[FIXED]` | No try/catch around Prisma in dashboard server component. Queries run in `Promise.all` inside `try/catch`; failure renders a banner instead of crashing. | `app/dashboard/page.tsx` |
+
+> H1–H5 were implemented in the high pass. Plain-language explanations and
+> verification steps are in `HIGH_FIXES.md`.
 
 ## 3. Medium — Logic bugs
 
@@ -115,6 +118,7 @@
 - `npm run lint` → **passes** (0 errors / 14 warnings).
 - `npm run build` → **passes** (production build green).
 - After the medium pass: `npx prisma generate`, `npx tsc --noEmit`, and `npm run build` all pass.
+- After the high pass: `npx tsc --noEmit` and `npm run build` pass.
 - M1 migration is created but **not applied** (DB connection timed out from dev machine); apply it before deploying M1. See `MEDIUM_FIXES.md`.
 
 ---
@@ -123,7 +127,6 @@
 
 1. **Rotate all keys** (C1) and restore `sslmode=require` (C3).
 2. Add `auth()` + rate limiting to `/api/enrich`, `/api/generate`, `/api/feedback` (C2, C4, C9).
-3. Fix share URL scheme (H1) and apply the per-user prompt-cache migration (M1 — migration file ready, needs deploy).
+3. Apply the per-user prompt-cache migration (M1 — migration file ready, needs deploy).
 4. Gate or authenticate Supabase Realtime events (C5).
-5. Reduce duplicated permission logic (H2) and fix auto-save behavior (H3).
-6. Run `npm audit fix`, then `npm run build` + deploy.
+5. Run `npm audit fix`, then `npm run build` + deploy.
