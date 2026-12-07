@@ -4,6 +4,7 @@ import { prisma } from '../lib/db';
 import { auth } from '@clerk/nextjs/server';
 import { revalidatePath } from 'next/cache';
 import { Edge, Node } from 'reactflow';
+import { getAccessibleWorkspace as getAccessibleWorkspaceInternal } from '../lib/workspaceAccess';
 
 
 export async function getWorkspace(id: string) {
@@ -24,79 +25,7 @@ export async function getAccessibleWorkspace(
   workspaceId: string,
   shareToken?: string
 ) {
-  const { userId } = await auth();
-
-  try {
-    const workspace = await prisma.workspace.findUnique({
-      where: { id: workspaceId }
-    });
-
-    if (!workspace) {
-      return { success: false, error: "Workspace not found", canAccess: false };
-    }
-
-    if (workspace.userId === userId) {
-      return {
-        success: true,
-        workspace,
-        role: 'OWNER',
-        canAccess: true,
-        canEdit: true
-      };
-    }
-
-    if (shareToken) {
-      const share = await prisma.workspaceShare.findUnique({
-        where: { shareToken }
-      });
-
-      if (!share || share.workspaceId !== workspaceId) {
-        return { success: false, error: "Invalid share link", canAccess: false };
-      }
-
-      if (share.expiresAt && new Date() > share.expiresAt) {
-        return { success: false, error: "Share link has expired", canAccess: false };
-      }
-
-      return {
-        success: true,
-        workspace,
-        role: share.role,
-        canAccess: true,
-        canEdit: share.role === 'COLLABORATOR'
-      };
-    }
-
-    if (userId) {
-      const share = await prisma.workspaceShare.findUnique({
-        where: {
-          workspaceId_userId: {
-            workspaceId,
-            userId
-          }
-        }
-      });
-
-      if (share && (!share.expiresAt || new Date() <= share.expiresAt)) {
-        return {
-          success: true,
-          workspace,
-          role: share.role,
-          canAccess: true,
-          canEdit: share.role === 'COLLABORATOR'
-        };
-      }
-    }
-
-    return {
-      success: false,
-      error: "Access denied",
-      canAccess: false
-    };
-  } catch (error) {
-    console.error('Error accessing workspace:', error);
-    return { success: false, error: "Failed to access workspace", canAccess: false };
-  }
+  return getAccessibleWorkspaceInternal(workspaceId, shareToken);
 }
 
 export async function deleteArchitecture(Id : string){

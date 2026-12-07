@@ -3,6 +3,7 @@
 import { prisma } from '@/lib/db';
 import { auth, clerkClient } from '@clerk/nextjs/server';
 import { WorkspaceRole } from '@prisma/client';
+import { getShareUrl } from '@/lib/appUrl';
 import crypto from 'crypto';
 
 /**
@@ -57,7 +58,7 @@ export async function createShareLink(
     return {
       success: true,
       shareToken: share.shareToken,
-      shareUrl: `${process.env.NEXT_PUBLIC_APP_URL}/share/${shareToken}`,
+      shareUrl: share.shareToken ? getShareUrl(share.shareToken) : null,
       role: share.role,
       expiresAt: share.expiresAt
     };
@@ -187,82 +188,6 @@ export async function revokeShare(shareId: string) {
   } catch (error) {
     console.error('Error revoking share:', error);
     return { success: false, error: "Failed to revoke share" };
-  }
-}
-
-export async function getAccessibleWorkspace(workspaceId: string, shareToken?: string) {
-  try {
-    const { userId } = await auth();
-
-    const workspace = await prisma.workspace.findUnique({
-      where: { id: workspaceId }
-    });
-
-    if (!workspace) {
-      return { success: false, error: "Workspace not found", canAccess: false };
-    }
-
-    if (workspace.userId === userId) {
-      return {
-        success: true,
-        workspace,
-        role: WorkspaceRole.OWNER,
-        canAccess: true,
-        canEdit: true
-      };
-    }
-
-    if (shareToken) {
-      const share = await prisma.workspaceShare.findUnique({
-        where: { shareToken }
-      });
-
-      if (!share || share.workspaceId !== workspaceId) {
-        return { success: false, error: "Invalid share link", canAccess: false };
-      }
-
-      if (share.expiresAt && new Date() > share.expiresAt) {
-        return { success: false, error: "Share link has expired", canAccess: false };
-      }
-
-      return {
-        success: true,
-        workspace,
-        role: share.role,
-        canAccess: true,
-        canEdit: share.role === WorkspaceRole.COLLABORATOR
-      };
-    }
-
-    if (userId) {
-      const share = await prisma.workspaceShare.findUnique({
-        where: {
-          workspaceId_userId: {
-            workspaceId,
-            userId
-          }
-        }
-      });
-
-      if (share && (!share.expiresAt || new Date() <= share.expiresAt)) {
-        return {
-          success: true,
-          workspace,
-          role: share.role,
-          canAccess: true,
-          canEdit: share.role === WorkspaceRole.COLLABORATOR
-        };
-      }
-    }
-
-    return {
-      success: false,
-      error: "Access denied",
-      canAccess: false
-    };
-  } catch (error) {
-    console.error('Error accessing workspace:', error);
-    return { success: false, error: "Failed to access workspace", canAccess: false };
   }
 }
 

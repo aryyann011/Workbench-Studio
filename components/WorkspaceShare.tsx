@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { createShareLink, getWorkspaceShares, revokeShare, inviteUser } from "@/actions/share"
 import { WorkspaceRole } from "@prisma/client"
+import { getShareUrl } from "@/lib/appUrl"
 import { toast } from "sonner"
 
 type ShareEntry = {
@@ -122,7 +123,7 @@ export function WorkspaceShare({ workspaceId, workspaceName = "Workspace", iconO
   }
 
   const activeShareToken = shares.find(s => s.shareToken !== null && s.role === selectedRole)?.shareToken;
-  const displayShareUrl = activeShareToken ? `${process.env.NEXT_PUBLIC_APP_URL || (typeof window !== 'undefined' ? window.location.origin : '')}/share/${activeShareToken}` : "";
+  const displayShareUrl = activeShareToken ? getShareUrl(activeShareToken) : "";
 
   const getRoleIcon = (role: WorkspaceRole) => {
     switch (role) {
@@ -159,7 +160,7 @@ export function WorkspaceShare({ workspaceId, workspaceName = "Workspace", iconO
             title={!workspaceId ? "Save workspace first to share" : "Share architecture"}
             className="flex items-center gap-2 px-3 py-2 lg:px-4 h-9 disabled:opacity-50"
             onClick={handleOpenDialog}
-          >``
+          >
             <Share2 className="w-4 h-4" />
             <span className="hidden lg:inline">Share</span>
           </Button>
