@@ -3,7 +3,9 @@ import { prisma } from "@/lib/db";
 import { FileCode2, Plus, Users } from "lucide-react";
 import Link from "next/link"; 
 import { WorkspaceActions } from "../workspaceActions";
-import { Workspace } from "@prisma/client";
+import { Prisma, Workspace } from "@prisma/client";
+
+type SharedWorkspace = Prisma.WorkspaceShareGetPayload<{ include: { workspace: true } }>;
 
 export default async function DashboardPage() {
   const { userId } = await auth();
@@ -11,19 +13,40 @@ export default async function DashboardPage() {
     return <div className="p-6 text-white text-sm">Please log in to view your workspaces.</div>;
   }
 
-  const workspaces: Workspace[] = await prisma.workspace.findMany({
-    where: { userId: userId },
-    orderBy: { updatedAt: "desc" },
-  });
+  let workspaces: Workspace[] = [];
+  let sharedWithMe: SharedWorkspace[] = [];
+  let loadError: string | null = null;
 
-  const sharedWithMe = await prisma.workspaceShare.findMany({
-    where: { userId: userId },
-    include: { workspace: true },
-    orderBy: { createdAt: "desc" },
-  });
+  try {
+    const now = new Date();
+
+    [workspaces, sharedWithMe] = await Promise.all([
+      prisma.workspace.findMany({
+        where: { userId: userId },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.workspaceShare.findMany({
+        where: {
+          userId: userId,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        include: { workspace: true },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+  } catch (error) {
+    console.error("Failed to load dashboard data:", error);
+    loadError = "We couldn't load your workspaces right now. Please refresh the page.";
+  }
 
   return (
     <div className="p-6 w-full max-w-6xl mx-auto h-full overflow-y-auto">
+      {loadError && (
+        <div className="mb-5 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {loadError}
+        </div>
+      )}
+
       <div className="mb-5 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight mb-0.5 text-foreground">Your Architectures</h1>

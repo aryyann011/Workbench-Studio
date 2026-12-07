@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { getAccessibleWorkspace, saveArchitecture } from "@/actions/workspace"
 import { CodeEditor } from "@/components/editor/codeEditor"
@@ -52,6 +52,7 @@ export default function ResizableDemo() {
   
   const [viewMode, setViewMode] = useState<ViewMode>("both")
   const [canEdit, setCanEdit] = useState<boolean>(true)
+  const loadedSignatureRef = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false;
@@ -65,6 +66,7 @@ export default function ResizableDemo() {
 
     // Clear the previous workspace's state first, so a slow fetch or a switch
     // between workspace IDs never leaves another workspace's diagram on screen.
+    loadedSignatureRef.current = null;
     setCode("");
     SetTheGraph([], []);
     setCanEdit(false);
@@ -98,6 +100,12 @@ export default function ResizableDemo() {
         console.warn("Could not parse saved canvas, falling back to code:", parseError);
       }
 
+      loadedSignatureRef.current = JSON.stringify({
+        code: ws.code || "",
+        nodes: parsedNodes,
+        edges: parsedEdges
+      });
+
       if (parsedNodes.length > 0 || parsedEdges.length > 0) {
         SetTheGraph(parsedNodes, parsedEdges); 
       }
@@ -110,15 +118,25 @@ export default function ResizableDemo() {
 
 
   useEffect(() => {
-    if (workspaceId === "new" || !code || nodes.length === 0) return;
+    // Only people who can edit should auto-save, and only when the canvas has
+    // actually changed since it was loaded (opening a workspace must not bump updatedAt).
+    if (workspaceId === "new" || !code || nodes.length === 0 || !canEdit) return;
+
+    const signature = JSON.stringify({ code, nodes, edges });
+    if (loadedSignatureRef.current === signature) return;
 
     const saveTimer = setTimeout(() => {
-      saveArchitecture(code, nodes, edges, workspaceId);
-      console.log("[AUTO-SAVE] Canvas state permanently saved.");
+      saveArchitecture(code, nodes, edges, workspaceId).then((result) => {
+        if (result.success) {
+          loadedSignatureRef.current = signature;
+        } else {
+          console.warn("[AUTO-SAVE] Save rejected:", result.error);
+        }
+      });
     }, 2000);
 
     return () => clearTimeout(saveTimer);
-  }, [nodes, edges, code, workspaceId]); 
+  }, [nodes, edges, code, workspaceId, canEdit]); 
 
   const handleRun = () => {
     if (!code) return;
@@ -281,6 +299,7 @@ export default function ResizableDemo() {
         setIsSaving(false);
         if (result.success) {
           toast.success("Successfully updated!");
+          loadedSignatureRef.current = JSON.stringify({ code, nodes, edges });
         } else {
           toast.error(result.error || "Failed to save workspace");
         }
