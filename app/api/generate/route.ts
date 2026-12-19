@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { getCachedPromptResult, saveCachePromptResult } from "@/actions/promptCache";
 import { auth } from "@clerk/nextjs/server";
+import { rateLimit } from "@/lib/rateLimit";
+import { tooManyRequests } from "@/lib/httpRateLimit";
+import { validatePrompt } from "@/lib/validation";
 import Groq from "groq-sdk";
 
 const ai = new GoogleGenAI({
@@ -88,19 +91,26 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
         }
 
+        const limit = rateLimit(`generate:${userId}`, 20, 60_000);
+        if (!limit.success) {
+            return tooManyRequests(limit);
+        }
+
         if (!process.env.GOOGLE_API_KEY) {
             return NextResponse.json({ error: "Invalid api key" }, { status: 400 });
         }
 
         const body = await request.json();
-        const text = body?.text;
+        const promptResult = validatePrompt(body?.text);
+        if (!promptResult.ok) {
+            return NextResponse.json({ error: promptResult.error }, { status: 400 });
+        }
+
+        const text = promptResult.value;
         const skipCache = body?.skipCache === true;
         const cacheCheckOnly = body?.cacheCheckOnly === true;
-        const mode: string = body?.mode || 'balanced';
-
-        if (!text) {
-            return NextResponse.json({ error: "No text provided" }, { status: 400 });
-        }
+        const requestedMode = typeof body?.mode === "string" ? body.mode : "balanced";
+        const mode = Object.hasOwn(MODE_RULES, requestedMode) ? requestedMode : "balanced";
 
         if (cacheCheckOnly) {
             try {

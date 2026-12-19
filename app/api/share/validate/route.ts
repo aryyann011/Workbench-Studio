@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/db';
 import { NextRequest, NextResponse } from 'next/server';
+import { getClientIp, rateLimit } from '@/lib/rateLimit';
+import { tooManyRequests } from '@/lib/httpRateLimit';
 
 /**
  * GET /api/share/validate
@@ -7,6 +9,11 @@ import { NextRequest, NextResponse } from 'next/server';
  */
 export async function GET(request: NextRequest) {
   try {
+    const limit = rateLimit(`share-validate:${getClientIp(request)}`, 120, 60_000);
+    if (!limit.success) {
+      return tooManyRequests(limit);
+    }
+
     const searchParams = request.nextUrl.searchParams;
     const shareToken = searchParams.get('token');
 
@@ -14,6 +21,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Share token required' },
         { status: 400 }
+      );
+    }
+
+    if (!/^[a-f0-9]{32}$/i.test(shareToken)) {
+      return NextResponse.json(
+        { success: false, error: 'Share link not found' },
+        { status: 404 }
       );
     }
 

@@ -1,6 +1,10 @@
 import { prisma } from '@/lib/db';
 import { auth } from '@clerk/nextjs/server';
+import { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
+import { getClientIp, rateLimit } from '@/lib/rateLimit';
+import { tooManyRequests } from '@/lib/httpRateLimit';
+import { validateWorkspacePayload } from '@/lib/validation';
 
 /**
  * POST /api/share/save
@@ -11,11 +15,32 @@ export async function POST(request: NextRequest) {
   try {
     const { userId } = await auth();
     const body = await request.json();
-    const { workspaceId, shareToken, code, nodes, edges } = body;
+    const { workspaceId, code, nodes, edges } = body ?? {};
+    const shareToken =
+      typeof body?.shareToken === 'string' && body.shareToken ? body.shareToken : undefined;
 
-    if (!workspaceId || !code) {
+    if (typeof workspaceId !== 'string' || !workspaceId) {
       return NextResponse.json(
         { success: false, error: 'Missing required fields' },
+        { status: 400 }
+      );
+    }
+
+    const identity = userId
+      ? `user:${userId}`
+      : shareToken
+        ? `token:${shareToken}`
+        : `ip:${getClientIp(request)}`;
+
+    const limit = rateLimit(`share-save:${identity}:${workspaceId}`, 90, 60_000);
+    if (!limit.success) {
+      return tooManyRequests(limit);
+    }
+
+    const payloadResult = validateWorkspacePayload({ code, nodes, edges });
+    if (!payloadResult.ok) {
+      return NextResponse.json(
+        { success: false, error: payloadResult.error },
         { status: 400 }
       );
     }
@@ -81,9 +106,9 @@ export async function POST(request: NextRequest) {
     await prisma.workspace.update({
       where: { id: workspaceId },
       data: {
-        code,
-        canvas_nodes: JSON.stringify(nodes || []),
-        canvas_edges: JSON.stringify(edges || []),
+        code: payloadResult.value.code,
+        canvas_nodes: payloadResult.value.nodes as Prisma.InputJsonValue,
+        canvas_edges: payloadResult.value.edges as Prisma.InputJsonValue,
         updatedAt: new Date()
       }
     });

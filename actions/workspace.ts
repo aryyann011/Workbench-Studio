@@ -3,8 +3,10 @@
 import { prisma } from '../lib/db';
 import { auth } from '@clerk/nextjs/server';
 import { revalidatePath } from 'next/cache';
-import { Edge, Node } from 'reactflow';
+import type { Edge, Node } from '@xyflow/react';
+import { Prisma } from '@prisma/client';
 import { getAccessibleWorkspace as getAccessibleWorkspaceInternal } from '../lib/workspaceAccess';
+import { validateWorkspacePayload } from '../lib/validation';
 
 
 export async function getWorkspace(id: string) {
@@ -52,6 +54,12 @@ export async function saveArchitecture(code: string, nodes : Node[], edges : Edg
     const { userId } = await auth();
     if (!userId) return { success: false, error: "Unauthorized" };
 
+    const payloadResult = validateWorkspacePayload({ code, nodes, edges });
+    if (!payloadResult.ok) {
+      return { success: false, error: payloadResult.error };
+    }
+    const payload = payloadResult.value;
+
     if (existingId && existingId !== "new") {
       const workspace = await prisma.workspace.findUnique({
         where: { id: existingId }
@@ -89,9 +97,9 @@ export async function saveArchitecture(code: string, nodes : Node[], edges : Edg
       await prisma.workspace.update({
         where: { id: existingId },
         data: { 
-          code: code,
-          canvas_nodes: JSON.stringify(nodes),
-          canvas_edges: JSON.stringify(edges),
+          code: payload.code,
+          canvas_nodes: payload.nodes as Prisma.InputJsonValue,
+          canvas_edges: payload.edges as Prisma.InputJsonValue,
           updatedAt: new Date(),
           ...(name ? { name } : {})
         },
@@ -100,7 +108,13 @@ export async function saveArchitecture(code: string, nodes : Node[], edges : Edg
     }
     
     const newWorkspace = await prisma.workspace.create({
-      data: { userId: userId, code: code, canvas_nodes : JSON.stringify(nodes), canvas_edges : JSON.stringify(edges), ...(name ? { name } : {}) }
+      data: {
+        userId: userId,
+        code: payload.code,
+        canvas_nodes: payload.nodes as Prisma.InputJsonValue,
+        canvas_edges: payload.edges as Prisma.InputJsonValue,
+        ...(name ? { name } : {})
+      }
     });
     return { success: true, id: newWorkspace.id };
 

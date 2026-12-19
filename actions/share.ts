@@ -13,6 +13,10 @@ function generateShareToken(): string {
   return crypto.randomBytes(16).toString('hex');
 }
 
+function isShareableRole(role: unknown): role is WorkspaceRole {
+  return role === WorkspaceRole.COLLABORATOR || role === WorkspaceRole.READER;
+}
+
 /**
  * Creates a shareable link for a workspace
  * @param workspaceId - The workspace to share
@@ -38,6 +42,10 @@ export async function createShareLink(
 
     if (role === WorkspaceRole.OWNER) {
       return { success: false, error: "Cannot share as OWNER" };
+    }
+
+    if (!isShareableRole(role)) {
+      return { success: false, error: "Invalid share role" };
     }
 
     const shareToken = generateShareToken();
@@ -89,6 +97,14 @@ export async function inviteUser(
 
     if (!workspace || workspace.userId !== userId) {
       return { success: false, error: "Workspace not found or unauthorized" };
+    }
+
+    if (role === WorkspaceRole.OWNER) {
+      return { success: false, error: "Cannot invite as OWNER" };
+    }
+
+    if (!isShareableRole(role)) {
+      return { success: false, error: "Invalid share role" };
     }
 
     const client = await clerkClient();
@@ -207,6 +223,10 @@ export async function updateShareRole(shareId: string, newRole: WorkspaceRole) {
 
     if (newRole === WorkspaceRole.OWNER) {
       return { success: false, error: "Cannot change role to OWNER" };
+    }
+
+    if (!isShareableRole(newRole)) {
+      return { success: false, error: "Invalid share role" };
     }
 
     const updated = await prisma.workspaceShare.update({

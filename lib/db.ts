@@ -4,10 +4,12 @@ import { Pool } from 'pg'
 
 const connectionString = process.env.DATABASE_URL!
 
+const rejectUnauthorized = process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== "false";
+
 const pool = new Pool({ 
   connectionString,
   ssl: {
-    rejectUnauthorized: false, // <--- Bypasses your ISP's certificate block
+    rejectUnauthorized,
   }
 })
 const adapter = new PrismaPg(pool)

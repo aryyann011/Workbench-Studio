@@ -1,9 +1,12 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
+import { useAuth } from "@clerk/nextjs"
 import { supabase } from "@/lib/supabase"
 import { RealtimeChannel, RealtimePresenceState } from "@supabase/supabase-js"
 import { useAppStore } from "@/lib/store"
+
+const PRIVATE_CHANNELS = process.env.NEXT_PUBLIC_REALTIME_PRIVATE !== "false";
 
 const workspaceChannels = new Map<string, RealtimeChannel>();
 const pendingTimelineSync = new Set<string>();
@@ -31,6 +34,13 @@ export function broadcastTimelineSync(workspaceId: string) {
 }
 
 export function useWorkspaceSocket(workspaceId: string, currentUserId?: string | null) {
+    const { getToken } = useAuth();
+    const getTokenRef = useRef(getToken);
+
+    useEffect(() => {
+        getTokenRef.current = getToken;
+    }, [getToken]);
+
     const [isConnected, setIsConnected] = useState<boolean>(false)
  
     const [channel, setChannel] = useState<RealtimeChannel | null>(null)
@@ -46,110 +56,149 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
     useEffect(() => {
         if (!workspaceId || workspaceId === "new") return;
 
-        const myChannel = supabase.channel(`workspace-${workspaceId}`, {
-            config: {
-                presence: {
-                    key: currentUserId || 'anonymous', 
+        let cancelled = false;
+        let tokenRefreshTimer: ReturnType<typeof setInterval> | undefined;
+        let myChannel: RealtimeChannel | null = null;
+
+        const connect = async () => {
+            if (PRIVATE_CHANNELS) {
+                const token = await getTokenRef.current();
+                if (cancelled) return;
+
+                if (!token) {
+                    console.warn("[NETWORK] Realtime disabled: no Clerk session token. Private workspace channels require a signed-in user.");
+                    return;
+                }
+
+                await supabase.realtime.setAuth(token);
+                if (cancelled) return;
+            }
+
+            const newChannel = supabase.channel(`workspace-${workspaceId}`, {
+                config: {
+                    ...(PRIVATE_CHANNELS ? { private: true } : {}),
+                    presence: {
+                        key: currentUserId || 'anonymous',
+                    },
                 },
-            },
-        })
+            });
+            myChannel = newChannel;
 
-        myChannel.on('presence', { event: 'sync' }, () => {
-            const state = myChannel.presenceState();
-            setPresence(state);
-        });
+            newChannel.on('presence', { event: 'sync' }, () => {
+                const state = newChannel.presenceState();
+                setPresence(state);
+            });
 
-        myChannel.on(
-            'broadcast',
-            {event : 'cursor-move'},
-            (incoming) => {
-                const {x, y, userId} = incoming.payload;
-                
-                // Filter out our own cursor from other tabs/windows
-                if (currentUserId && userId === currentUserId) return;
+            newChannel.on(
+                'broadcast',
+                {event : 'cursor-move'},
+                (incoming) => {
+                    const {x, y, userId} = incoming.payload;
 
-                setCursors((prev) => ({
-                    ...prev, 
-                    [userId] : {x, y, lastUpdated: Date.now()}
-                }))
-            }
-        )
+                    // Filter out our own cursor from other tabs/windows
+                    if (currentUserId && userId === currentUserId) return;
 
-        myChannel.on(
-            'broadcast',
-            {event : 'node-move'},
-            (incoming) => {
-                const {nodeId, position} = incoming.payload;
-                useAppStore.getState().handleRealtimeChanges(nodeId, position);
-
-            }
-        )
-        myChannel.on(
-            'broadcast',
-            {event : 'edge-create'},
-            (incoming) => {
-                const {Connection} = incoming.payload
-                useAppStore.getState().onConnect(Connection)
-            }
-        )
-
-        myChannel.on(
-            'broadcast',
-            {event : 'node-delete'},
-            (incoming) => {
-                const {nodeId} = incoming.payload
-                useAppStore.getState().removeNodeRemotely(nodeId)
-            }
-        )
-
-        myChannel.on(
-            'broadcast',
-            {event : 'sync-timeline'},
-            (incoming) => {
-                const {nodes, edges} = incoming.payload
-                useAppStore.getState().SetTheGraph(nodes, edges)
-            }
-        )
-
-        myChannel.on(
-            'broadcast',
-            {event : 'node-start'},
-            (incoming) => {
-                const {nodeId, userId} = incoming.payload;
-                useAppStore.getState().handleNodeStart(nodeId, userId)
-            }
-        )
-
-        myChannel.on(
-            'broadcast',
-            {event : 'node-stop'},
-            (incoming) => {
-                const {nodeId} = incoming.payload
-                useAppStore.getState().handleNodeStop(nodeId)
-            }
-        )
-
-        myChannel.subscribe((status) => {
-            if (status === 'SUBSCRIBED') {
-                workspaceChannels.set(workspaceId, myChannel)
-                setIsConnected(true)
-                setChannel(myChannel) 
-                console.log(`📡 [NETWORK] Successfully subscribed to workspace-${workspaceId}`)
-                
-                if (currentUserId) {
-                    myChannel.track({ userId: currentUserId, onlineAt: new Date().toISOString() });
+                    setCursors((prev) => ({
+                        ...prev,
+                        [userId] : {x, y, lastUpdated: Date.now()}
+                    }))
                 }
+            );
 
-                if (pendingTimelineSync.delete(workspaceId)) {
-                    sendTimelineState(myChannel);
+            newChannel.on(
+                'broadcast',
+                {event : 'node-move'},
+                (incoming) => {
+                    const {nodeId, position} = incoming.payload;
+                    useAppStore.getState().handleRealtimeChanges(nodeId, position);
                 }
+            );
+
+            newChannel.on(
+                'broadcast',
+                {event : 'edge-create'},
+                (incoming) => {
+                    const {Connection} = incoming.payload
+                    useAppStore.getState().onConnect(Connection)
+                }
+            );
+
+            newChannel.on(
+                'broadcast',
+                {event : 'node-delete'},
+                (incoming) => {
+                    const {nodeId} = incoming.payload
+                    useAppStore.getState().removeNodeRemotely(nodeId)
+                }
+            );
+
+            newChannel.on(
+                'broadcast',
+                {event : 'sync-timeline'},
+                (incoming) => {
+                    const {nodes, edges} = incoming.payload
+                    useAppStore.getState().SetTheGraph(nodes, edges)
+                }
+            );
+
+            newChannel.on(
+                'broadcast',
+                {event : 'node-start'},
+                (incoming) => {
+                    const {nodeId, userId} = incoming.payload;
+                    useAppStore.getState().handleNodeStart(nodeId, userId)
+                }
+            );
+
+            newChannel.on(
+                'broadcast',
+                {event : 'node-stop'},
+                (incoming) => {
+                    const {nodeId} = incoming.payload
+                    useAppStore.getState().handleNodeStop(nodeId)
+                }
+            );
+
+            newChannel.subscribe((status) => {
+                if (status === 'SUBSCRIBED') {
+                    workspaceChannels.set(workspaceId, newChannel)
+                    setIsConnected(true)
+                    setChannel(newChannel)
+                    console.log(`📡 [NETWORK] Successfully subscribed to workspace-${workspaceId}`)
+
+                    if (currentUserId) {
+                        newChannel.track({ userId: currentUserId, onlineAt: new Date().toISOString() });
+                    }
+
+                    if (pendingTimelineSync.delete(workspaceId)) {
+                        sendTimelineState(newChannel);
+                    }
+                }
+                if (status === 'CLOSED') {
+                    workspaceChannels.delete(workspaceId)
+                    setIsConnected(false)
+                    setChannel(null)
+                }
+                if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    console.warn(
+                        `[NETWORK] Realtime ${status} for workspace-${workspaceId}. ` +
+                        "If private channels are enabled, confirm Clerk is configured as a Supabase Third-Party Auth provider and the realtime.messages policies were applied."
+                    );
+                }
+            });
+
+            if (PRIVATE_CHANNELS) {
+                // Clerk session tokens are short-lived; keep the Realtime auth token fresh.
+                tokenRefreshTimer = setInterval(async () => {
+                    const refreshed = await getTokenRef.current();
+                    if (refreshed) {
+                        await supabase.realtime.setAuth(refreshed);
+                    }
+                }, 50_000);
             }
-            if (status === 'CLOSED') {
-                workspaceChannels.delete(workspaceId)
-                setIsConnected(false)
-                setChannel(null)
-            }
-        })
+        };
+
+        connect();
 
         // Cleanup stale cursors after 3 seconds of inactivity
         const cleanupInterval = setInterval(() => {
@@ -168,12 +217,17 @@ export function useWorkspaceSocket(workspaceId: string, currentUserId?: string |
         }, 1000);
 
         return () => {
+            cancelled = true;
+            if (tokenRefreshTimer) clearInterval(tokenRefreshTimer);
             clearInterval(cleanupInterval);
-            if (workspaceChannels.get(workspaceId) === myChannel) {
-                workspaceChannels.delete(workspaceId);
-            }
             pendingTimelineSync.delete(workspaceId);
-            supabase.removeChannel(myChannel)
+            if (myChannel) {
+                if (workspaceChannels.get(workspaceId) === myChannel) {
+                    workspaceChannels.delete(workspaceId);
+                }
+                supabase.removeChannel(myChannel);
+                myChannel = null;
+            }
         }
     }, [workspaceId, currentUserId])
 
