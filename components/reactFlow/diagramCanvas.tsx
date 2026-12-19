@@ -1,6 +1,7 @@
 "use client"
 
-import ReactFlow, {
+import {
+  ReactFlow,
   Background,
   Controls,
   MiniMap,
@@ -11,10 +12,11 @@ import ReactFlow, {
   Connection,
   Node,
   NodeChange,
-  Panel
-} from 'reactflow';
+  Panel,
+  type NodeTypes
+} from '@xyflow/react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import 'reactflow/dist/style.css';
+import '@xyflow/react/dist/style.css';
 import { SystemNode } from './systemNode';
 import { useAppStore } from '@/lib/store';
 import { SystemGroupNode } from './systemGroupNode';
@@ -28,7 +30,7 @@ import { Loader2, Check } from 'lucide-react';
 const nodeTypes = {
   system: SystemNode,
   group : SystemGroupNode
-};
+} satisfies NodeTypes;
 type position = {
   x : number,
   y : number
@@ -127,7 +129,7 @@ const EditorContent = ({ readOnly = false, workspaceId: propWorkspaceId }: { rea
     nodeId: node.id,
   });
 };
-  const handleNodeDragStart = (e: React.MouseEvent, node: Node) => {
+  const handleNodeDragStart = (e: MouseEvent | TouchEvent, node: Node) => {
     setDragState(prev => ({
       ...prev, start : {x : node.position.x, y : node.position.y}
     }))
@@ -161,7 +163,7 @@ const EditorContent = ({ readOnly = false, workspaceId: propWorkspaceId }: { rea
     })
   }
 
-  const handleNodeDragStop = (e: React.MouseEvent, node: Node) => {
+  const handleNodeDragStop = (e: MouseEvent | TouchEvent, node: Node) => {
     setDragState(prev => ({
       ...prev, end : {x : node.position.x, y : node.position.y}
     }))
@@ -334,7 +336,7 @@ const EditorContent = ({ readOnly = false, workspaceId: propWorkspaceId }: { rea
         nodesConnectable={!readOnly}
         panOnDrag={true}
         onPaneClick={handlePaneClick}
-        edgesUpdatable={!readOnly}
+        edgesReconnectable={!readOnly}
         onlyRenderVisibleElements={true}
         defaultEdgeOptions={{
           type : 'smoothstep',

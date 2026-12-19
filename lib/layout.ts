@@ -1,5 +1,5 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
-import { Node, Edge, Position } from 'reactflow';
+import { Node, Edge, Position } from '@xyflow/react';
 
 type ElkEdge = {
   id: string;
@@ -26,7 +26,7 @@ const NODE_HEIGHT = 160;
 export const getLayoutedElements = async (nodes: Node[], edges: Edge[]) => {
 
   const nodeParentMap = new Map<string, string | undefined>();
-  nodes.forEach(n => nodeParentMap.set(n.id, n.parentNode));
+  nodes.forEach(n => nodeParentMap.set(n.id, n.parentId));
 
   const groupInternalEdges = new Map<string, ElkEdge[]>();
   const rootEdges: ElkEdge[] = [];
@@ -55,7 +55,7 @@ export const getLayoutedElements = async (nodes: Node[], edges: Edge[]) => {
 
   const buildElkTree = (parentId?: string): ElkNodeShape[] => {
     const currentLevelNodes = nodes.filter(n =>
-      parentId ? n.parentNode === parentId : !n.parentNode
+      parentId ? n.parentId === parentId : !n.parentId
     );
 
     return currentLevelNodes.map(node => {

@@ -3,6 +3,7 @@
 import { Home, Settings, PlusCircle, LogOut } from "lucide-react"
 import { usePathname } from "next/navigation"
 import { useUser, SignOutButton } from "@clerk/nextjs"
+import Image from "next/image"
 import Link from "next/link"
 
 import {
@@ -90,17 +91,21 @@ export function AppSidebar() {
       <SidebarFooter className="p-3 group-data-[collapsible=icon]:p-2 border-t border-border bg-slate-50 dark:bg-[#050507] flex items-center justify-center">
         {isLoaded && user && (
           isCollapsed ? (
-            <img
+            <Image
               src={user.imageUrl}
               alt={user.fullName || "User avatar"}
+              width={28}
+              height={28}
               className="w-7 h-7 rounded-full border border-slate-300 dark:border-white/10 shrink-0"
               title={user.fullName || "User profile"}
             />
           ) : (
             <div className="flex items-center gap-2.5 w-full">
-              <img
+              <Image
                 src={user.imageUrl}
                 alt={user.fullName || "User avatar"}
+                width={32}
+                height={32}
                 className="w-8 h-8 rounded-full border border-slate-300 dark:border-white/10 shrink-0"
               />
               <div className="flex flex-col min-w-0 flex-grow">

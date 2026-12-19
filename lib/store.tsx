@@ -1,7 +1,7 @@
 "use client"
 
 import { create } from 'zustand';
-import { Node, Edge, OnNodesChange, OnEdgesChange, applyEdgeChanges, applyNodeChanges, addEdge, Connection } from 'reactflow';
+import { Node, Edge, OnNodesChange, OnEdgesChange, applyEdgeChanges, applyNodeChanges, addEdge, Connection } from '@xyflow/react';
 import { parseCode } from './parser';
 import { getLayoutedElements } from './layout';
 
@@ -101,9 +101,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const existingNode = currentNodes.find((n) => n.id === newNode.id);
 
       // Only preserve position if the node existed AND its parent group hasn't changed.
-      // If parentNode changed (regrouped), the old position is stale and will render 
+      // If parentId changed (regrouped), the old position is stale and will render 
       // the node outside its new group box until touched.
-      if(existingNode && existingNode.parentNode === newNode.parentNode){
+      if(existingNode && existingNode.parentId === newNode.parentId){
         return {
           ...newNode,
           position : existingNode.position

@@ -5,6 +5,7 @@ type SystemGroupNodeData = {
   label?: string;
   lockedBy?: string;
   lockedby?: string;
+  [key: string]: unknown;
 };
 
 type SystemGroupNodeProps = {

@@ -1,6 +1,6 @@
 "use client"
 
-import { Handle, Position, NodeProps } from 'reactflow';
+import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
 import { lazy, Suspense, ComponentType, CSSProperties, LazyExoticComponent } from 'react';
 import dynamicIconImports from 'lucide-react/dynamicIconImports';
 import { getIconForLabel } from '@/lib/icon-utils';
@@ -56,7 +56,18 @@ function getNodeCategory(label: string): string {
   return 'Component';
 }
 
-export function SystemNode({ data }: NodeProps) {
+type SystemNodeData = {
+  label: string;
+  icon?: string;
+  color?: string;
+  lockedBy?: string;
+  flag?: string;
+  [key: string]: unknown;
+};
+
+type SystemNodeType = Node<SystemNodeData, 'system'>;
+
+export function SystemNode({ data }: NodeProps<SystemNodeType>) {
   const isLocked = !!data.lockedBy
   const { theme } = useTheme()
   const isDark = theme !== 'light'
