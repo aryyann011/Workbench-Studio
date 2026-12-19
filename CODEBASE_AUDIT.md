@@ -10,14 +10,18 @@
 | # | Status | Finding | Location |
 |---|--------|---------|----------|
 | C1 | `[OPEN]` (manual) | `.env` holds live secrets: Clerk secret key, Google API key, Groq API key, Supabase DB password. Verified via git history that `.env` was **never committed**, but all keys were exposed in chat sessions — rotate them in Clerk / Google AI Studio / Groq / Supabase dashboards. | `.env` |
-| C2 | `[OPEN]` | `/api/enrich` has **no auth and no rate limit**; anyone can burn Gemini quota. | `app/api/enrich/route.ts` |
-| C3 | `[OPEN]` | TLS verification disabled to production DB (`rejectUnauthorized: false`). Re-enable proper certificate validation. | `lib/db.ts:10` |
-| C4 | `[OPEN]` | No rate limiting on `/api/generate`, `/api/feedback`, `/api/share/save`. Feedback endpoint is fully unauthenticated (spam + DB flooding), no length validation. | `app/api/*` |
-| C5 | `[OPEN]` | Supabase Realtime channel `workspace-{id}` accepts any client with the anon key — anyone knowing a workspace UUID can read state or broadcast `node-delete` / `sync-timeline` (griefing). | `hooks/useWorkspaceSocket.ts:41` |
-| C6 | `[OPEN]` | Clerk `pk_test`/`sk_test` keys used for production deploy — auth runs in dev mode. Switch to live keys for prod. | env / Vercel |
-| C7 | `[OPEN]` | No payload size limits on workspace `code`/`nodes`/`edges` (DB bloat abuse). | `app/api/share/save/route.ts`, `actions/workspace.ts` |
-| C8 | `[OPEN]` | `inviteUser` accepts any `WorkspaceRole` including OWNER (ACL invariant break). | `actions/share.ts:76` |
-| C9 | `[OPEN]` | LLM prompt input (`text`) is not length/type capped → cost-bomb abuse. | `app/api/generate/route.ts:96` |
+| C2 | `[FIXED]` | `/api/enrich` has **no auth and no rate limit**; anyone can burn Gemini quota. Now requires Clerk auth + 120/min per user + label validation/fallback. | `app/api/enrich/route.ts` |
+| C3 | `[FIXED]` | TLS verification disabled to production DB (`rejectUnauthorized: false`). Verification is now on by default; `DATABASE_SSL_REJECT_UNAUTHORIZED=false` is an explicit diagnostics-only opt-out. | `lib/db.ts` |
+| C4 | `[FIXED]` | No rate limiting on `/api/generate`, `/api/feedback`, `/api/share/save`. Added in-memory rate limiter (20/min generate, 5/10min feedback, 90/min share save, 120/min share validate) + shared payload validation. Limiter is per instance; use a shared store for multi-instance. | `lib/rateLimit.ts`, `lib/httpRateLimit.ts`, `lib/validation.ts`, `app/api/*` |
+| C5 | `[FIXED]` (setup required) | Supabase Realtime channel `workspace-{id}` accepted any anon-key client. Client now sends the Clerk token via `setAuth`, opens private channels, refreshes the token, and skips Realtime when signed out. Needs Supabase Clerk Third-Party Auth + `supabase/realtime_policies.sql` applied (see `CRITICAL_FIXES.md`). | `hooks/useWorkspaceSocket.ts`, `supabase/realtime_policies.sql` |
+| C6 | `[OPEN]` (manual) | Clerk `pk_test`/`sk_test` keys used for production deploy — auth runs in dev mode. Switch to live keys for prod. | env / Vercel |
+| C7 | `[FIXED]` | No payload size limits on workspace `code`/`nodes`/`edges` (DB bloat abuse). Added `validateWorkspacePayload` (code, arrays, node/edge counts, JSON size) in share save and `saveArchitecture`; canvas JSON now stored as objects instead of double-stringified. | `lib/validation.ts`, `app/api/share/save/route.ts`, `actions/workspace.ts` |
+| C8 | `[FIXED]` | `inviteUser` accepted any `WorkspaceRole` including OWNER (ACL invariant break). `createShareLink`/`inviteUser`/`updateShareRole` now allow only COLLABORATOR/READER and reject OWNER. | `actions/share.ts` |
+| C9 | `[FIXED]` | LLM prompt input (`text`) is not length/type capped → cost-bomb abuse. `validatePrompt` caps prompts at 4,000 chars, mode is allowlisted (fallback balanced), plus 20/min per-user limit. | `app/api/generate/route.ts`, `lib/validation.ts` |
+
+> C1/C6 are manual dashboard actions. C2–C5 and C7–C9 were implemented in the
+> critical pass. Plain-language explanations and the C5 Supabase setup steps are
+> in `CRITICAL_FIXES.md`.
 
 ## 2. High — Auth / Access bugs
 
@@ -54,7 +58,7 @@
 
 | # | Status | Change |
 |---|--------|--------|
-| L1 | `[FIXED]` | Removed junk/unused deps: `@xyflow/react` (never imported; only `reactflow` v11 is used), `@prisma/adapter-neon` (unused, project uses pg pooler), `dropdown-menu` (mistyped junk package; `@radix-ui/react-dropdown-menu` is the real one). 17 packages dropped. |
+| L1 | `[FIXED]` | Removed junk/unused deps: `@xyflow/react` (not imported yet; `reactflow` v11 was used — later reinstalled in L21 when migrating to v12), `@prisma/adapter-neon` (unused, project uses pg pooler), `dropdown-menu` (mistyped junk package; `@radix-ui/react-dropdown-menu` is the real one). 17 packages dropped. |
 | L2 | `[FIXED]` | Removed dead imports: `import { promises } from 'dns'` + double `Connection` import (`lib/store.tsx`), `import { error } from "console"` (`app/api/generate/route.ts`), unused `Node/Edge` type imports (dashboard/[id], share/[token], share/save route), `NodeResizeControl` (`lib/parser.ts`), unused lucide icons across pages, unused `updateShareRole` import, unused `useMemo`/`useRouter`/state setters. |
 | L3 | `[FIXED]` | Deleted one-off codemod script `fix-theme.js` from repo root. |
 | L4 | `[FIXED]` | Root layout converted back to a **Server Component** (removed stray `"use client"`), so proper `metadata` could be added: metadataBase, title template, description, OpenGraph, Twitter card. Removed leftover `<head>` with `mitgo-verification` meta tag. |
@@ -74,17 +78,19 @@
 | L18 | `[FIXED]` | `eslint.config.mjs`: downgraded two strict new React-Compiler-era rules to warnings (`@typescript-eslint/no-explicit-any`, `react-hooks/set-state-in-effect`). They remain visible, but don't block lint. |
 | L19 | `[FIXED]` | `npm run lint` now exits **0** (0 errors, 14 warnings). Previously 36 errors. |
 
-### Still open
+### Fixed in the Low pass (L20–L26)
 
-| # | Status | Finding |
-|---|--------|---------|
-| L20 | `[OPEN]` | `npm audit` reports 24 advisories (2 low, 6 moderate, 15 high, 1 critical) — almost all build/dev tooling (`@babel/core`, `browserslist`, `brace-expansion`, `@hono/node-server` via Prisma CLI). Run `npm audit fix` (non-breaking) when network allows; `--force` only if you accept major bumps. |
-| L21 | `[OPEN]` | Two React Flow generations installed was fixed (removed @xyflow/react), but keep an eye on `reactflow` v11 → `@xyflow/react` v12 migration if you want long-term maintenance. |
-| L22 | `[OPEN]` | `<img>` tags in sidebar/settings (Clerk avatar) — consider `next/image` with `remotePatterns`. Currently only lint warnings. |
-| L23 | `[OPEN]` | Settings page still has non-persisting fake controls (selects aren't wired, custom API key input disabled). Either implement or remove to avoid misleading UI. |
-| L24 | `[OPEN]` | No tests, no CI workflow (`.github/` absent). |
-| L25 | `[OPEN]` | `proxy.ts` matcher includes `/api` — this is actually required for `auth()` to work in route handlers, not dead config. Add a comment so future-you doesn't "clean it up". |
-| L26 | `[OPEN]` | Parser (`lib/parser.ts`) has edge cases: lowercased-label ID collisions, `[A] inside [A]`, fixed 400×400 group fallback sizes. |
+| # | Status | Finding | Resolution |
+|---|--------|---------|------------|
+| L20 | `[FIXED]` | `npm audit` advisories | Upgraded `next`/`eslint-config-next` 16.1.4 → 16.5.3, ran `npm audit fix`, added overrides `dompurify@^3.5.1` (monaco-editor pinned 3.4.17) and `effect@3.22.6` (Prisma CLI pinned 3.20.0). `npm audit` now reports 0 vulnerabilities. |
+| L21 | `[FIXED]` | `reactflow` v11 → `@xyflow/react` v12 migration | Removed `reactflow`, installed `@xyflow/react@^12`. Updated imports, CSS, named `ReactFlow`, `NodeTypes`, `NodeProps` generics, `edgesUpdatable` → `edgesReconnectable`, and React Flow v12's `parentNode` → `parentId` rename across parser/layout/store/tests. |
+| L22 | `[FIXED]` | `<img>` for Clerk avatars | Sidebar and settings avatars now use `next/image`; added `images.remotePatterns` for `img.clerk.com` and `images.clerk.dev`. |
+| L23 | `[FIXED]` | Non-persisting fake settings controls | Removed the fake Workspace Configuration card and disabled custom API token input; AI status now reflects `GOOGLE_API_KEY` (Connected / Not configured). |
+| L24 | `[FIXED]` | No tests / no CI | Added 22 Node tests (`tests/*.test.ts` via `npm test`, `node:test` + `tsx`) for parser, validation, rate limit, app URL; added `.github/workflows/ci.yml` (npm ci, lint, tsc, test). Build left to local/CI expansion. |
+| L25 | `[FIXED]` | Undocumented `/api` matcher in `proxy.ts` | Added comments explaining it is required so `auth()` works inside route handlers. |
+| L26 | `[FIXED]` | Parser edge cases | Unique IDs for case-colliding labels (exact-label-first resolution), trims/skips empty labels, skips self-loop edges, rejects self/cyclic `inside`, dynamic group fallback sizes from child count, parent-before-child output order. Covered by `tests/parser.test.ts`. |
+
+> Full plain-language notes and verification steps are in `LOW_FIXES.md`.
 
 ---
 
@@ -115,18 +121,27 @@
 - `fix-theme.js` — **deleted**.
 
 ### Verification status
-- `npm run lint` → **passes** (0 errors / 14 warnings).
+- `npm run lint` → **passes** (0 errors / 11 warnings).
 - `npm run build` → **passes** (production build green).
 - After the medium pass: `npx prisma generate`, `npx tsc --noEmit`, and `npm run build` all pass.
 - After the high pass: `npx tsc --noEmit` and `npm run build` pass.
+- After the critical + low passes: `npx tsc --noEmit`, `npm run lint` (0 errors),
+  `npm test` (22/22), `npm audit` (0 vulnerabilities), and `npm run build`
+  (Next.js 16.5.3) all pass.
 - M1 migration is created but **not applied** (DB connection timed out from dev machine); apply it before deploying M1. See `MEDIUM_FIXES.md`.
+- C5 Realtime protection needs manual Supabase setup (Clerk Third-Party Auth + `supabase/realtime_policies.sql`); see `CRITICAL_FIXES.md`.
 
 ---
 
 ## 6. Recommended remediation order
 
-1. **Rotate all keys** (C1) and restore `sslmode=require` (C3).
-2. Add `auth()` + rate limiting to `/api/enrich`, `/api/generate`, `/api/feedback` (C2, C4, C9).
-3. Apply the per-user prompt-cache migration (M1 — migration file ready, needs deploy).
-4. Gate or authenticate Supabase Realtime events (C5).
-5. Run `npm audit fix`, then `npm run build` + deploy.
+1. **Rotate all keys** (C1) and use Clerk **live keys** for production (C6).
+2. Apply the per-user prompt-cache migration (M1 — migration file ready, needs deploy).
+3. Complete C5 setup: add Clerk as a Supabase Third-Party Auth provider and run
+   `supabase/realtime_policies.sql`.
+4. Deploy the new env defaults (TLS verification on, private Realtime on; do not
+   set `DATABASE_SSL_REJECT_UNAUTHORIZED=false` or `NEXT_PUBLIC_REALTIME_PRIVATE=false`
+   in production).
+5. Optional hardening: move rate limiting to a shared store (Upstash Redis /
+   Vercel KV) for multi-instance deployments, and add `next build` to CI if the
+   pipeline has the required env/secrets.
